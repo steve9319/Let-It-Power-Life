@@ -20,16 +20,24 @@ function transporter() {
 // The visible "From" address (a verified sender), which may differ from the SMTP login.
 const fromAddress = () => process.env.EMAIL_FROM || process.env.SMTP_USER || "";
 
+function esc(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function layout(title: string, bodyHtml: string): string {
   return `<!doctype html><html><body style="margin:0;padding:0;background:#F7F7F5;font-family:Helvetica,Arial,sans-serif;">
   <div style="max-width:560px;margin:0 auto;padding:24px 16px;">
     <div style="background:#1B2A4A;color:#fff;border-radius:12px 12px 0 0;padding:20px 24px;">
-      <div style="font-size:18px;font-weight:bold;">${APP_NAME}</div>
+      <div style="font-size:18px;font-weight:bold;">${esc(APP_NAME)}</div>
     </div>
     <div style="background:#ffffff;border-radius:0 0 12px 12px;padding:24px;color:#1B2A4A;line-height:1.6;font-size:15px;">
-      <h2 style="margin-top:0;color:#1B2A4A;">${title}</h2>
+      <h2 style="margin-top:0;color:#1B2A4A;">${esc(title)}</h2>
       ${bodyHtml}
-      <p style="color:#888;font-size:13px;margin-top:32px;">This is an automated message from ${APP_NAME}.</p>
+      <p style="color:#888;font-size:13px;margin-top:32px;">This is an automated message from ${esc(APP_NAME)}.</p>
     </div>
   </div>
 </body></html>`;
@@ -103,7 +111,7 @@ function summaryTable(lines: RequestSummaryLine[]): string {
   return `<table style="border-collapse:collapse;width:100%;margin:12px 0;">${lines
     .map(
       (l) =>
-        `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">${l.model}</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">× ${l.qty}</td></tr>`
+        `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">${esc(l.model)}</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">× ${esc(String(l.qty))}</td></tr>`
     )
     .join("")}</table>`;
 }
@@ -113,9 +121,9 @@ export async function sendRequestReceived(to: string, requestId: string, org: st
     to,
     `Request ${requestId} received`,
     "We received your request",
-    `<p>Dear ${org},</p>
+    `<p>Dear ${esc(org)},</p>
      <p>Thank you — your laptop request has been received and is pending review.</p>
-     <p><strong>Request ID: ${requestId}</strong></p>
+     <p><strong>Request ID: ${esc(requestId)}</strong></p>
      ${summaryTable(lines)}
      <p>We will email you as soon as a decision is made. You can also track your request anytime using the "Track Request" page.</p>`
   );
@@ -126,10 +134,10 @@ export async function sendApproved(to: string, requestId: string, org: string, l
     to,
     `Request ${requestId} approved 🎉`,
     "Your request has been approved",
-    `<p>Dear ${org},</p>
+    `<p>Dear ${esc(org)},</p>
      <p>Great news — your request has been <strong style="color:#0E7C7B;">approved</strong> with the following laptops:</p>
      ${summaryTable(lines)}
-     ${note ? `<p><em>Note from our team: ${note}</em></p>` : ""}
+     ${note ? `<p><em>Note from our team: ${esc(note)}</em></p>` : ""}
      <p>We are now processing your laptops for delivery. You will receive updates as your request moves through preparation and delivery.</p>`
   );
 }
@@ -139,19 +147,11 @@ export async function sendRejected(to: string, requestId: string, org: string, n
     to,
     `Update on request ${requestId}`,
     "Update on your request",
-    `<p>Dear ${org},</p>
-     <p>Thank you for your interest. Unfortunately we are unable to fulfil your request (${requestId}) at this time.</p>
-     ${note ? `<p><em>Note from our team: ${note}</em></p>` : ""}
+    `<p>Dear ${esc(org)},</p>
+     <p>Thank you for your interest. Unfortunately we are unable to fulfil your request (${esc(requestId)}) at this time.</p>
+     ${note ? `<p><em>Note from our team: ${esc(note)}</em></p>` : ""}
      <p>Laptop stock changes over time — you are very welcome to submit a new request in future.</p>`
   );
-}
-
-function esc(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 export type DonationNotice = {
@@ -260,8 +260,8 @@ export async function sendStatusUpdate(to: string, requestId: string, org: strin
     to,
     `Request ${requestId}: ${status}`,
     friendly[status] || `Status update: ${status}`,
-    `<p>Dear ${org},</p>
-     <p>Your request <strong>${requestId}</strong> is now: <strong style="color:#0E7C7B;">${status}</strong>.</p>
+    `<p>Dear ${esc(org)},</p>
+     <p>Your request <strong>${esc(requestId)}</strong> is now: <strong style="color:#0E7C7B;">${esc(status)}</strong>.</p>
      ${status === "Delivered" ? "<p>We hope these laptops power new possibilities for your community. Thank you for the work you do! 💙</p>" : "<p>We will keep you posted on further updates.</p>"}`
   );
 }

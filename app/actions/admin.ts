@@ -9,6 +9,9 @@ import { isAdmin, setAdminSession, clearAdminSession } from "@/lib/session";
 import { laptopsWithStock, nextLaptopId } from "@/lib/stock";
 import { DONATION_STATUSES } from "@/lib/donation";
 import { sendApproved, sendRejected, sendStatusUpdate } from "@/lib/mail";
+import { consumeRateLimits, countRateLimit } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/client-ip";
+import { sanitizePhotoUrl, validatePhotoFile } from "@/lib/photo";
 
 function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash("sha256").update(a).digest();
@@ -20,6 +23,11 @@ async function requireAdmin() {
   if (!(await isAdmin())) redirect("/admin/login");
 }
 
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_LOGIN_IP_MAX = 8;
+const ADMIN_LOGIN_GLOBAL_MAX = 30;
+const ADMIN_LOCKOUT_AFTER = 5;
+
 export async function adminLoginAction(_prev: { error?: string } | null, formData: FormData) {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
@@ -28,7 +36,29 @@ export async function adminLoginAction(_prev: { error?: string } | null, formDat
   if (!wantEmail || !wantPassword) {
     return { error: "Admin login is not configured. Set ADMIN_EMAIL and ADMIN_PASSWORD." };
   }
+
+  const ip = await getClientIp();
+  const failBucket = `admin:fail:${ip}`;
+  const recentFails = await countRateLimit(failBucket, ADMIN_LOGIN_WINDOW_MS);
+  if (recentFails >= ADMIN_LOCKOUT_AFTER) {
+    return { error: "Too many sign-in attempts. Please wait 15 minutes and try again." };
+  }
+
+  const allowed = await consumeRateLimits([
+    { bucket: `admin:ip:${ip}`, max: ADMIN_LOGIN_IP_MAX, windowMs: ADMIN_LOGIN_WINDOW_MS },
+    { bucket: "admin:global", max: ADMIN_LOGIN_GLOBAL_MAX, windowMs: ADMIN_LOGIN_WINDOW_MS },
+  ]);
+  if (!allowed) {
+    return { error: "Too many sign-in attempts. Please wait 15 minutes and try again." };
+  }
+
   if (!safeEqual(email, wantEmail) || !safeEqual(password, wantPassword)) {
+    const stillOpen = await consumeRateLimits([
+      { bucket: failBucket, max: ADMIN_LOCKOUT_AFTER, windowMs: ADMIN_LOGIN_WINDOW_MS },
+    ]);
+    if (!stillOpen) {
+      return { error: "Too many sign-in attempts. Please wait 15 minutes and try again." };
+    }
     return { error: "Incorrect email or password." };
   }
   await setAdminSession();
@@ -40,14 +70,19 @@ export async function adminLogoutAction() {
   redirect("/admin/login");
 }
 
-async function uploadPhoto(file: File | null): Promise<string | null> {
-  if (!file || file.size === 0) return null;
+async function uploadPhoto(file: File | null, folder: string): Promise<string | null> {
+  const checked = await validatePhotoFile(file);
+  if (!checked.ok) throw new Error(checked.error);
+  if (!checked.photo) return null;
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     console.warn("[upload] BLOB_READ_WRITE_TOKEN not set — photo not uploaded");
     return null;
   }
-  const key = `laptops/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
-  const blob = await put(key, file, { access: "public" });
+  const key = `${folder}/${Date.now()}.${checked.photo.extension}`;
+  const blob = await put(key, checked.photo.bytes, {
+    access: "public",
+    contentType: checked.photo.contentType,
+  });
   return blob.url;
 }
 
@@ -55,8 +90,7 @@ export async function saveLaptopAction(formData: FormData) {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
   const photoFile = formData.get("photo") as File | null;
-  const uploadedUrl = await uploadPhoto(photoFile);
-  const photoUrlText = String(formData.get("photoUrl") ?? "").trim();
+  const photoUrlText = sanitizePhotoUrl(String(formData.get("photoUrl") ?? ""));
 
   const data = {
     laptopId: String(formData.get("laptopId") ?? "").trim() || (await nextLaptopId()),
@@ -71,14 +105,16 @@ export async function saveLaptopAction(formData: FormData) {
     originalUnits: Math.max(0, parseInt(String(formData.get("originalUnits") ?? "0"), 10) || 0),
     status: String(formData.get("status") ?? "Available"),
     donatedBy: String(formData.get("donatedBy") ?? "").trim() || null,
-    ...(uploadedUrl ? { photoUrl: uploadedUrl } : photoUrlText ? { photoUrl: photoUrlText } : {}),
   };
   if (!data.model) return;
 
+  const uploadedUrl = await uploadPhoto(photoFile, "laptops");
+  const photoUpdate = uploadedUrl ? { photoUrl: uploadedUrl } : photoUrlText ? { photoUrl: photoUrlText } : {};
+
   if (id) {
-    await db.laptop.update({ where: { id }, data });
+    await db.laptop.update({ where: { id }, data: { ...data, ...photoUpdate } });
   } else {
-    await db.laptop.create({ data });
+    await db.laptop.create({ data: { ...data, ...photoUpdate } });
   }
   revalidatePath("/");
   revalidatePath("/admin/laptops");
@@ -215,7 +251,6 @@ export async function saveShowcaseAction(formData: FormData) {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
   const photoFile = formData.get("photo") as File | null;
-  const uploadedUrl = await uploadPhoto(photoFile);
   const dateText = String(formData.get("deliveredDate") ?? "").trim();
   const data = {
     recipientOrg: String(formData.get("recipientOrg") ?? "").trim(),
@@ -225,11 +260,12 @@ export async function saveShowcaseAction(formData: FormData) {
     beneficiaryOrgs: String(formData.get("beneficiaryOrgs") ?? "").trim() || null,
     deliveredDate: dateText ? new Date(dateText) : null,
     published: formData.get("published") === "on",
-    ...(uploadedUrl ? { photoUrl: uploadedUrl } : {}),
   };
   if (!data.recipientOrg) return;
-  if (id) await db.pastDonation.update({ where: { id }, data });
-  else await db.pastDonation.create({ data });
+  const uploadedUrl = await uploadPhoto(photoFile, "showcase");
+  const photoUpdate = uploadedUrl ? { photoUrl: uploadedUrl } : {};
+  if (id) await db.pastDonation.update({ where: { id }, data: { ...data, ...photoUpdate } });
+  else await db.pastDonation.create({ data: { ...data, ...photoUpdate } });
   revalidatePath("/impact");
   revalidatePath("/admin/showcase");
   redirect("/admin/showcase");

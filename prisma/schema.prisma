@@ -91,6 +91,22 @@ model Otp {
   createdAt DateTime @default(now())
 
   @@index([email, createdAt])
+  @@index([expiresAt])
+}
+
+// Append-only events used for atomic rate limits (insert, then count).
+model RateLimitEvent {
+  id        String   @id @default(cuid())
+  bucket    String
+  createdAt DateTime @default(now())
+
+  @@index([bucket, createdAt])
+}
+
+// Server-side session versions so logout / re-issue can revoke signed cookies.
+model SessionVersion {
+  id      String @id
+  version Int    @default(1)
 }
 
 // Someone offering their own laptop. Separate from DonationRequest (an NGO asking for one).

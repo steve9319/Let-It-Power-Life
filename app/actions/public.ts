@@ -3,12 +3,17 @@
 import { db } from "@/lib/db";
 import { requestOtp, verifyOtp } from "@/lib/otp";
 import { brandLabel, parseDonation, type DonationInput } from "@/lib/donation";
+import { parseRequestInput, type SubmitRequestInput } from "@/lib/request-input";
+import { consumeRateLimits } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/client-ip";
 import { clearRequestorEmail, getRequestorEmail, setRequestorEmail } from "@/lib/session";
 import { laptopsWithStock, nextRequestId } from "@/lib/stock";
 import { sendDonationAdminNotice, sendDonationThanks, sendRequestReceived } from "@/lib/mail";
 
-export async function sendCodeAction(email: string) {
-  return requestOtp(email);
+export type { SubmitRequestInput };
+
+export async function sendCodeAction(email: string, turnstileToken?: string) {
+  return requestOtp(email, turnstileToken);
 }
 
 export async function verifyCodeAction(email: string, code: string) {
@@ -17,32 +22,35 @@ export async function verifyCodeAction(email: string, code: string) {
   return result;
 }
 
-export type SubmitRequestInput = {
-  organisationName: string;
-  uen: string;
-  contactPerson: string;
-  country: string;
-  phoneNumber: string;
-  laptopUses: string;
-  notes: string;
-  finalRecipientOrg: string;
-  finalRecipientCountry: string;
-  proposedAllocation: string;
-  items: { laptopId: string; quantity: number }[];
-};
+const REQUEST_RATE_WINDOW_MS = 15 * 60 * 1000;
+const REQUEST_RATE_MAX = 3;
+const REQUEST_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const REQUEST_DAILY_MAX = 5;
+const REQUEST_IP_DAILY_MAX = 10;
 
 export async function submitRequestAction(input: SubmitRequestInput) {
   const email = await getRequestorEmail();
   if (!email) return { ok: false as const, error: "Email verification expired. Please verify again." };
 
-  if (!input.organisationName.trim()) return { ok: false as const, error: "Organisation name is required." };
-  if (!input.laptopUses.trim()) return { ok: false as const, error: "Please tell us how the laptops will be used." };
-  if (!input.finalRecipientOrg.trim()) return { ok: false as const, error: "Final recipient organisation is required." };
-  const items = input.items.filter((i) => i.quantity > 0);
-  if (items.length === 0) return { ok: false as const, error: "Please select at least one laptop." };
+  const parsed = parseRequestInput(input);
+  if (!parsed.ok) return { ok: false as const, error: parsed.error };
+  const value = parsed.value;
+
+  const ip = await getClientIp();
+  const allowed = await consumeRateLimits([
+    { bucket: `request:email:${email}`, max: REQUEST_RATE_MAX, windowMs: REQUEST_RATE_WINDOW_MS },
+    { bucket: `request:email-day:${email}`, max: REQUEST_DAILY_MAX, windowMs: REQUEST_DAILY_WINDOW_MS },
+    { bucket: `request:ip-day:${ip}`, max: REQUEST_IP_DAILY_MAX, windowMs: REQUEST_DAILY_WINDOW_MS },
+  ]);
+  if (!allowed) {
+    return {
+      ok: false as const,
+      error: "You've sent several requests recently. Please wait and try again later.",
+    };
+  }
 
   const stock = await laptopsWithStock();
-  for (const item of items) {
+  for (const item of value.items) {
     const laptop = stock.find((l) => l.id === item.laptopId);
     if (!laptop) return { ok: false as const, error: "Selected laptop no longer exists." };
     if (item.quantity > laptop.available) {
@@ -50,43 +58,54 @@ export async function submitRequestAction(input: SubmitRequestInput) {
     }
   }
 
-  const countryCode = input.country
-    ? (await db.countryCode.findUnique({ where: { country: input.country } }))?.code ?? null
+  const countryCode = value.country
+    ? (await db.countryCode.findUnique({ where: { country: value.country } }))?.code ?? null
     : null;
 
   const requestId = await nextRequestId();
   await db.donationRequest.create({
     data: {
       requestId,
-      organisationName: input.organisationName.trim(),
-      uen: input.uen.trim() || null,
-      contactPerson: input.contactPerson.trim() || null,
+      organisationName: value.organisationName,
+      uen: value.uen,
+      contactPerson: value.contactPerson,
       email,
-      country: input.country || null,
+      country: value.country,
       countryCode,
-      phoneNumber: input.phoneNumber.trim() || null,
-      laptopUses: input.laptopUses.trim(),
-      notes: input.notes.trim() || null,
-      finalRecipientOrg: input.finalRecipientOrg.trim(),
-      finalRecipientCountry: input.finalRecipientCountry.trim() || null,
-      proposedAllocation: input.proposedAllocation.trim() || null,
+      phoneNumber: value.phoneNumber,
+      laptopUses: value.laptopUses,
+      notes: value.notes,
+      finalRecipientOrg: value.finalRecipientOrg,
+      finalRecipientCountry: value.finalRecipientCountry,
+      proposedAllocation: value.proposedAllocation,
       items: {
-        create: items.map((i) => ({ laptopId: i.laptopId, quantityRequested: i.quantity })),
+        create: value.items.map((i) => ({ laptopId: i.laptopId, quantityRequested: i.quantity })),
       },
     },
   });
 
-  const lines = items.map((i) => ({
+  const lines = value.items.map((i) => ({
     model: stock.find((l) => l.id === i.laptopId)?.model ?? "Laptop",
     qty: i.quantity,
   }));
-  await sendRequestReceived(email, requestId, input.organisationName.trim(), lines);
+  try {
+    await sendRequestReceived(email, requestId, value.organisationName, lines);
+  } catch (err) {
+    console.error("[request] confirmation email failed:", err instanceof Error ? err.message : err);
+    return {
+      ok: false as const,
+      requestId,
+      error: "We saved your request, but couldn't send the confirmation email. You don't need to submit it again.",
+    };
+  }
 
   return { ok: true as const, requestId };
 }
 
 const DONATION_RATE_WINDOW_MS = 15 * 60 * 1000;
 const DONATION_RATE_MAX = 3;
+const DONATION_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DONATION_DAILY_MAX = 5;
 
 async function nextDonationId(): Promise<string> {
   const year = new Date().getFullYear();
@@ -105,9 +124,13 @@ export async function submitDonationAction(input: DonationInput) {
   const parsed = parseDonation(input);
   if (!parsed.ok) return { ok: false as const, error: parsed.error };
 
-  const since = new Date(Date.now() - DONATION_RATE_WINDOW_MS);
-  const recent = await db.laptopDonation.count({ where: { email, submittedAt: { gte: since } } });
-  if (recent >= DONATION_RATE_MAX) {
+  const ip = await getClientIp();
+  const allowed = await consumeRateLimits([
+    { bucket: `donation:email:${email}`, max: DONATION_RATE_MAX, windowMs: DONATION_RATE_WINDOW_MS },
+    { bucket: `donation:email-day:${email}`, max: DONATION_DAILY_MAX, windowMs: DONATION_DAILY_WINDOW_MS },
+    { bucket: `donation:ip:${ip}`, max: 8, windowMs: DONATION_RATE_WINDOW_MS },
+  ]);
+  if (!allowed) {
     return {
       ok: false as const,
       error: "You've sent several offers recently. Please wait 15 minutes and try again.",

@@ -96,7 +96,7 @@ function ShowcaseForm({
         // eslint-disable-next-line @next/next/no-img-element
         <img src={donation.photoUrl} alt="" className="w-40 h-28 object-cover rounded-xl mb-2 bg-gray-100" />
       )}
-      <input name="photo" type="file" accept="image/*" className="block text-sm" />
+      <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" className="block text-sm" />
       <label className="flex items-center gap-2 text-sm font-semibold mt-4">
         <input type="checkbox" name="published" defaultChecked={donation?.published ?? true} className="w-4 h-4 accent-teal" />
         Show on public Impact page
