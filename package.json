@@ -12,7 +12,7 @@
     "rehost-photos": "tsx scripts/rehost-photos.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.5.0",
+    "@prisma/client": "^7.10.1",
     "@vercel/blob": "^1.0.0",
     "csv-parse": "^5.6.0",
     "next": "15.5.31",
