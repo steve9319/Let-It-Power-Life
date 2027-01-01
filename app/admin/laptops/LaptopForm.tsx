@@ -83,7 +83,7 @@ export function LaptopForm({ values, suggestedId }: { values: LaptopValues; sugg
         // eslint-disable-next-line @next/next/no-img-element
         <img src={values.photoUrl} alt="Current photo" className="w-40 h-28 object-cover rounded-xl mb-2 bg-gray-100" />
       )}
-      <input name="photo" type="file" accept="image/*" className="block text-sm" />
+      <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" className="block text-sm" />
       <label className={label}>…or photo URL</label>
       <input name="photoUrl" defaultValue={values.photoUrl ?? ""} className={input} placeholder="https://…" />
       <div className="mt-8">

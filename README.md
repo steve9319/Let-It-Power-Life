@@ -21,7 +21,8 @@ Next.js (App Router) · Postgres (Neon) · Prisma · Tailwind CSS · Nodemailer 
    - `SMTP_USER` / `SMTP_APP_PASSWORD` — the Gmail account that sends emails.
      Create an App Password at myaccount.google.com → Security → 2-Step Verification → App passwords.
    - `ADMIN_EMAIL` / `ADMIN_PASSWORD` — login for `/admin`
-   - `SESSION_SECRET` — any long random string
+   - `SESSION_SECRET` — at least 32 random characters; required in production
+   - `NEXT_PUBLIC_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile keys for the email-code step
    - `BLOB_READ_WRITE_TOKEN` — Vercel → Storage → Blob (for photo uploads)
 3. **Database schema**
    ```bash
@@ -45,7 +46,8 @@ Next.js (App Router) · Postgres (Neon) · Prisma · Tailwind CSS · Nodemailer 
 2. Attach **Neon Postgres** (Storage → Create Database) — adds `DATABASE_URL`.
 3. Attach **Blob storage** — adds `BLOB_READ_WRITE_TOKEN`.
 4. Add the remaining env vars (Settings → Environment Variables): `SMTP_USER`,
-   `SMTP_APP_PASSWORD`, `EMAIL_FROM_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`.
+   `SMTP_APP_PASSWORD`, `EMAIL_FROM_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
+   `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`.
 5. Deploy. The build runs `prisma db push` automatically, so the schema is created on
    first deploy.
 6. Run the import once against the production database:
@@ -72,4 +74,6 @@ Next.js (App Router) · Postgres (Neon) · Prisma · Tailwind CSS · Nodemailer 
 
 Requestors must verify their email with a 6-digit code before submitting or tracking a
 request: codes expire after 10 minutes, allow 5 attempts, and each email is limited to
-3 codes per 15 minutes.
+3 codes per 15 minutes. Code requests are also limited per IP and site-wide, hashed at
+rest, and gated by Cloudflare Turnstile. Admin login is rate-limited by IP with a short
+lockout after repeated failures.

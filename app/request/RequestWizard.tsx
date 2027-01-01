@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { sendCodeAction, verifyCodeAction, submitRequestAction } from "@/app/actions/public";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 
 type WizardLaptop = {
   id: string;
@@ -39,6 +40,8 @@ export function RequestWizard({
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState("");
   const [verified, setVerified] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   // Step 2
   const [org, setOrg] = useState("");
@@ -140,6 +143,7 @@ export function RequestWizard({
               <p className="text-xs text-navy/50 mt-2">Code expires in 10 minutes. Check your spam folder if you don&apos;t see it.</p>
             </>
           )}
+          {!verified && <TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileReset} />}
           <div className="flex items-center justify-between mt-6">
             {verified ? (
               <span className="text-teal-dark font-semibold text-sm">✓ {email} verified</span>
@@ -149,7 +153,8 @@ export function RequestWizard({
                 disabled={pending}
                 onClick={() =>
                   startTransition(async () => {
-                    const r = await sendCodeAction(email);
+                    const r = await sendCodeAction(email, turnstileToken);
+                    setTurnstileReset((n) => n + 1);
                     setError(r.ok ? null : r.error ?? null);
                   })
                 }
@@ -183,7 +188,8 @@ export function RequestWizard({
                   disabled={pending || !email.includes("@")}
                   onClick={() =>
                     startTransition(async () => {
-                      const r = await sendCodeAction(email);
+                      const r = await sendCodeAction(email, turnstileToken);
+                      setTurnstileReset((n) => n + 1);
                       if (r.ok) {
                         setCodeSent(true);
                         setError(null);
@@ -402,7 +408,10 @@ export function RequestWizard({
                     items: laptops.map((l) => ({ laptopId: l.id, quantity: quantities[l.id] ?? 0 })),
                   });
                   if (r.ok) setDoneId(r.requestId!);
-                  else setError(r.error ?? "Submission failed.");
+                  else {
+                    setError(r.error ?? "Submission failed.");
+                    if ("requestId" in r && r.requestId) setDoneId(r.requestId);
+                  }
                 })
               }
             >

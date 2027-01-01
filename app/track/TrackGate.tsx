@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { sendCodeAction, verifyCodeAction } from "@/app/actions/public";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 
 export function TrackGate() {
   const router = useRouter();
@@ -11,6 +12,8 @@ export function TrackGate() {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   const inputCls =
     "w-full rounded-xl border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-teal focus:border-teal bg-white";
@@ -40,13 +43,15 @@ export function TrackGate() {
           />
         </>
       )}
+      <TurnstileWidget onToken={setTurnstileToken} resetKey={turnstileReset} />
       <button
         className="mt-6 w-full bg-teal hover:bg-teal-dark text-white font-semibold rounded-xl px-6 py-2.5 transition-colors disabled:opacity-50"
         disabled={pending || (!sent ? !email.includes("@") : code.length !== 6)}
         onClick={() =>
           startTransition(async () => {
             if (!sent) {
-              const r = await sendCodeAction(email);
+              const r = await sendCodeAction(email, turnstileToken);
+              setTurnstileReset((n) => n + 1);
               if (r.ok) {
                 setSent(true);
                 setError(null);
